@@ -43,22 +43,35 @@ function CustomTooltip({ active, payload, label }) {
   );
 }
 
-function countCrowns(players) {
+function berlinYearMonthNow() {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin", year: "numeric", month: "2-digit" }).formatToParts(new Date());
+  const y = parts.find((p) => p.type === "year").value;
+  const m = parts.find((p) => p.type === "month").value;
+  return `${y}-${m}`;
+}
+
+// km pro Spieler für einen Monat. Ist der Monat eingefroren (Snapshot um Mitternacht),
+// zählt der Snapshot. Sonst die Live-Daten von Strava.
+function monthKms(month, players, snapshots) {
+  const live = players.map((p) => p.monthly.find((d) => d.month === month)?.km ?? 0);
+  const snap = snapshots?.[month];
+  if (snap?.km) {
+    return { kms: players.map((p) => snap.km[String(p.id)] ?? 0), live, frozen: true, closed: true };
+  }
+  return { kms: live, live, frozen: false, closed: month < berlinYearMonthNow() };
+}
+
+function countCrowns(players, snapshots) {
   const crowns = { [players[0].name]: 0, [players[1].name]: 0 };
-  const p1 = players[0];
-  const p2 = players[1];
-  const allMonths = [...new Set([...p1.monthly.map(d => d.month), ...p2.monthly.map(d => d.month)])].sort();
-  const p1Map = Object.fromEntries(p1.monthly.map(d => [d.month, d.km]));
-  const p2Map = Object.fromEntries(p2.monthly.map(d => [d.month, d.km]));
-  const now = new Date();
-  allMonths.forEach(month => {
-    const [y, m] = month.split("-").map(Number);
-    const isComplete = now.getFullYear() > y || (now.getFullYear() === y && now.getMonth() + 1 > m);
-    if (!isComplete) return;
-    const p1km = p1Map[month] ?? 0;
-    const p2km = p2Map[month] ?? 0;
-    if (p1km > p2km) crowns[p1.name]++;
-    else if (p2km > p1km) crowns[p2.name]++;
+  const allMonths = [...new Set([
+    ...players.flatMap((p) => p.monthly.map((d) => d.month)),
+    ...Object.keys(snapshots || {}),
+  ])].sort();
+  allMonths.forEach((month) => {
+    const { kms, closed } = monthKms(month, players, snapshots);
+    if (!closed) return;
+    if (kms[0] > kms[1]) crowns[players[0].name]++;
+    else if (kms[1] > kms[0]) crowns[players[1].name]++;
   });
   return crowns;
 }
@@ -73,14 +86,14 @@ function CrownRow({ count }) {
   );
 }
 
-function LeaderboardCard({ players, prevPlayers }) {
+function LeaderboardCard({ players, prevPlayers, snapshots }) {
   const sorted = [...players].sort((a, b) => b.totalKm - a.totalKm);
   const leader = sorted[0];
   const trailer = sorted[1];
   const diff = leader.totalKm - trailer.totalKm;
   const leaderColor = leader.id === players[0].id ? P1_COLOR : P2_COLOR;
   const trailerColor = trailer.id === players[0].id ? P1_COLOR : P2_COLOR;
-  const crowns = countCrowns(players);
+  const crowns = countCrowns(players, snapshots);
 
   return (
     <div style={{ background: "linear-gradient(135deg, #0f1117 0%, #1a1d2e 100%)", border: "1px solid #2a2d3a", borderRadius: 16, padding: 24, marginBottom: 16 }}>
@@ -348,16 +361,14 @@ export default function App() {
     if (!data) return [];
     const p1 = data.players[0];
     const p2 = data.players[1];
-    const p1Map = Object.fromEntries(p1.monthly.map((d) => [d.month, d.km]));
-    const p2Map = Object.fromEntries(p2.monthly.map((d) => [d.month, d.km]));
-    const allMonths = [...new Set([...p1.monthly.map(d => d.month), ...p2.monthly.map(d => d.month)])].sort();
+    const allMonths = [...new Set([
+      ...data.players.flatMap((p) => p.monthly.map((d) => d.month)),
+      ...Object.keys(data.snapshots || {}),
+    ])].sort();
     return allMonths.map((month) => {
-      const p1km = p1Map[month] ?? 0;
-      const p2km = p2Map[month] ?? 0;
-      const now = new Date();
-      const [y, m] = month.split("-").map(Number);
-      const isComplete = now.getFullYear() > y || (now.getFullYear() === y && now.getMonth() + 1 > m);
-      const winner = isComplete ? (p1km > p2km ? p1.name : p2km > p1km ? p2.name : null) : null;
+      const { kms, closed } = monthKms(month, data.players, data.snapshots);
+      const [p1km, p2km] = kms;
+      const winner = closed ? (p1km > p2km ? p1.name : p2km > p1km ? p2.name : null) : null;
       return { month: getMonthName(month), [p1.name]: p1km, [p2.name]: p2km, winner, p1Name: p1.name, p2Name: p2.name };
     });
   }
@@ -381,6 +392,15 @@ export default function App() {
   };
 
   const monthlyData = data ? getMergedMonthly() : [];
+  // Fahrten, die nach Monatsende synchronisiert wurden: zählen fürs Jahr, nicht für die Krone
+  const lateChanges = data
+    ? Object.keys(data.snapshots || {}).sort().flatMap((month) => {
+        const { kms, live } = monthKms(month, data.players, data.snapshots);
+        return data.players
+          .map((p, i) => ({ month, name: p.name.split(" ")[0], diff: live[i] - kms[i] }))
+          .filter((c) => Math.abs(c.diff) >= 0.1);
+      })
+    : [];
   const availableYears = Array.from({ length: CURRENT_YEAR - 2023 }, (_, i) => 2024 + i);
 
   return (
@@ -462,7 +482,7 @@ export default function App() {
         ) : data ? (
           <>
             <div style={{ marginTop: 24 }}>
-              <LeaderboardCard players={data.players} prevPlayers={prevData?.players} />
+              <LeaderboardCard players={data.players} prevPlayers={prevData?.players} snapshots={data.snapshots} />
               {year === CURRENT_YEAR && <WeekCard players={data.players} />}
               <GoalCard players={data.players} year={year} />
             </div>
@@ -495,7 +515,7 @@ export default function App() {
             {tab === "monthly" && (
               <div style={s.card}>
                 <p style={s.cardTitle}>Monatliche km – {year}</p>
-                <p style={{ color: "#666", fontSize: 12, marginBottom: 16, marginTop: -8 }}>👑 = Monatssieger</p>
+                <p style={{ color: "#666", fontSize: 12, marginBottom: 16, marginTop: -8 }}>👑 = Monatssieger · Stand um Mitternacht eingefroren</p>
                 <ResponsiveContainer width="100%" height={260}>
                   <BarChart data={monthlyData} margin={{ top: 20, right: 0, left: 0, bottom: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#1e2235" />
@@ -509,6 +529,12 @@ export default function App() {
                       label={<MonthWinnerLabel monthData={monthlyData} playerName={data.players[1].name} />} />
                   </BarChart>
                 </ResponsiveContainer>
+                {lateChanges.length > 0 && (
+                  <p style={{ color: "#666", fontSize: 11, marginTop: 12, marginBottom: 0, lineHeight: 1.5 }}>
+                    ℹ️ Nach Monatsende geändert (zählt fürs Jahr, nicht für die Krone):{" "}
+                    {lateChanges.map((c) => `${c.name} ${c.diff > 0 ? "+" : "−"}${Math.abs(c.diff).toFixed(0)} km (${getMonthName(c.month)})`).join(", ")}
+                  </p>
+                )}
               </div>
             )}
 

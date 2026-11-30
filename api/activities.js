@@ -1,68 +1,5 @@
 // api/activities.js
-import { Redis } from '@upstash/redis';
-
-function getRedis() {
-  return new Redis({
-    url: process.env.UPSTASH_REDIS_REST_URL,
-    token: process.env.UPSTASH_REDIS_REST_TOKEN,
-  });
-}
-
-async function refreshTokenIfNeeded(redis, athleteId) {
-  const athlete = await redis.hgetall(`athlete:${athleteId}`);
-  if (!athlete) return null;
-
-  const now = Math.floor(Date.now() / 1000);
-  if (athlete.expires_at > now + 300) return athlete.access_token;
-
-  const response = await fetch('https://www.strava.com/oauth/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      client_id: process.env.STRAVA_CLIENT_ID,
-      client_secret: process.env.STRAVA_CLIENT_SECRET,
-      refresh_token: athlete.refresh_token,
-      grant_type: 'refresh_token',
-    }),
-  });
-
-  const data = await response.json();
-  if (data.access_token) {
-    await redis.hset(`athlete:${athleteId}`, {
-      access_token: data.access_token,
-      refresh_token: data.refresh_token,
-      expires_at: data.expires_at,
-    });
-    return data.access_token;
-  }
-  return null;
-}
-
-async function fetchActivities(accessToken, year) {
-  const after = Math.floor(new Date(`${year}-01-01`).getTime() / 1000);
-  const before = Math.floor(new Date(`${year}-12-31T23:59:59`).getTime() / 1000);
-  let allActivities = [];
-  let page = 1;
-
-  while (true) {
-    const response = await fetch(
-      `https://www.strava.com/api/v3/athlete/activities?after=${after}&before=${before}&per_page=200&page=${page}`,
-      { headers: { Authorization: `Bearer ${accessToken}` } }
-    );
-    const activities = await response.json();
-    if (!Array.isArray(activities) || activities.length === 0) break;
-    const rides = activities.filter(a => a.type === 'Ride' || a.type === 'VirtualRide' || a.sport_type === 'Ride');
-    allActivities = allActivities.concat(rides);
-    if (activities.length < 200) break;
-    page++;
-  }
-
-  return allActivities.map(a => ({
-    date: a.start_date_local.split('T')[0],
-    km: parseFloat((a.distance / 1000).toFixed(2)),
-    name: a.name,
-  }));
-}
+import { getRedis, refreshTokenIfNeeded, fetchActivities, buildMonthlyData } from './_lib/shared.js';
 
 function buildCumulativeData(activities, year) {
   const dailyKm = {};
@@ -82,15 +19,13 @@ function buildCumulativeData(activities, year) {
   return cumulative;
 }
 
-function buildMonthlyData(activities) {
-  const monthly = {};
-  activities.forEach(a => {
-    const month = a.date.substring(0, 7);
-    monthly[month] = (monthly[month] || 0) + a.km;
-  });
-  return Object.entries(monthly)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([month, km]) => ({ month, km: parseFloat(km.toFixed(2)) }));
+// Eingefrorene Monatsstände (siehe api/snapshot.js) für das angefragte Jahr
+async function loadSnapshots(redis, year) {
+  const months = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`);
+  const values = await redis.mget(...months.map((m) => `snapshot:${m}`));
+  const snapshots = {};
+  months.forEach((m, i) => { if (values[i]) snapshots[m] = values[i]; });
+  return snapshots;
 }
 
 export default async function handler(req, res) {
@@ -121,14 +56,16 @@ export default async function handler(req, res) {
       refreshTokenIfNeeded(redis, player2Id),
     ]);
 
-    const [p1Activities, p2Activities] = await Promise.all([
+    const [p1Activities, p2Activities, snapshots] = await Promise.all([
       fetchActivities(p1Token, year),
       fetchActivities(p2Token, year),
+      loadSnapshots(redis, year),
     ]);
 
     res.json({
       status: 'ready',
       year,
+      snapshots,
       players: [
         {
           id: player1Id,

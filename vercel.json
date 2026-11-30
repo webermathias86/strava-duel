@@ -3,7 +3,23 @@
   "outputDirectory": "dist",
   "framework": "vite",
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api/$1" },
-    { "source": "/(.*)", "destination": "/index.html" }
+    {
+      "source": "/api/(.*)",
+      "destination": "/api/$1"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/snapshot",
+      "schedule": "0 22 * * *"
+    },
+    {
+      "path": "/api/snapshot",
+      "schedule": "0 23 * * *"
+    }
   ]
 }
