@@ -108,3 +108,51 @@ Im Vercel Dashboard → **Deployments** → **Redeploy** (damit die Env-Variable
 **Daten erscheinen nicht** → Prüfe ob alle 3 Env-Variablen gesetzt sind und du nochmal deployed hast
 
 **Kumpel sieht seinen Namen nicht** → Er muss auch über den App-Link connecten, nicht direkt über Strava
+
+---
+
+# 🔔 Telegram-Alert bei neuen Fahrten (Strava Webhook)
+
+Sobald ein beobachteter Fahrer eine neue Radfahrt hochlädt, schickt Strava ein Event an `/api/strava-webhook`. Die Funktion holt die Details und schickt eine Telegram-Nachricht (Distanz, Höhenmeter, Zeit, Ø-Speed, Watt + Link zur Aktivität).
+
+## 1. Telegram-Bot anlegen
+1. In Telegram **@BotFather** öffnen → `/newbot` → Name + Username (endet auf `bot`)
+2. Den **Bot-Token** notieren
+3. Den neuen Bot öffnen und ihm `/start` schicken
+4. `https://api.telegram.org/bot<TOKEN>/getUpdates` im Browser öffnen → `"chat":{"id": …}` ist deine **Chat-ID**
+
+## 2. Environment Variables in Vercel
+| Variable | Wert |
+|---|---|
+| `TELEGRAM_BOT_TOKEN` | Token von BotFather |
+| `TELEGRAM_CHAT_ID` | Deine Chat-ID (mehrere komma-getrennt möglich) |
+| `STRAVA_WEBHOOK_VERIFY_TOKEN` | Beliebiger geheimer String, z. B. `openssl rand -hex 16` |
+| `ALERT_ATHLETE_IDS` | Strava-Athleten-ID(s), für die du Alerts willst (komma-getrennt). Leer = beide Duel-Spieler |
+
+Die Athleten-IDs stehen in `https://<deine-app>.vercel.app/api/activities` unter `players[].id`.
+
+Danach **Redeploy**.
+
+## 3. Telegram testen
+```
+https://<deine-app>.vercel.app/api/strava-webhook?test=1&key=<STRAVA_WEBHOOK_VERIFY_TOKEN>
+```
+→ Bot schickt „Telegram-Verbindung steht“.
+
+Optional mit einer echten, bestehenden Aktivität (komplette Pipeline):
+```
+…/api/strava-webhook?test=1&key=<TOKEN>&owner_id=<ATHLETEN_ID>&activity_id=<AKTIVITÄTS_ID>
+```
+
+## 4. Strava-Webhook einmalig registrieren
+```bash
+STRAVA_CLIENT_ID=… STRAVA_CLIENT_SECRET=… STRAVA_WEBHOOK_VERIFY_TOKEN=… \
+  node scripts/strava-subscription.mjs create https://<deine-app>.vercel.app/api/strava-webhook
+```
+Status prüfen: `node scripts/strava-subscription.mjs view` · Löschen: `… delete <id>`
+
+Hinweise:
+- Pro Strava-App ist genau **eine** Subscription erlaubt; sie gilt für alle Athleten, die die App autorisiert haben.
+- Alerts kommen beim **Upload** (also wenn Wahoo/Garmin/Zwift synchronisiert hat), nicht beim Start der Fahrt.
+- Doppelte Events werden über Redis (`notified:<activityId>`, 30 Tage) gefiltert.
+- Entzieht ein Spieler der App den Zugriff, kommt ebenfalls eine Telegram-Warnung.
