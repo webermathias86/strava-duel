@@ -164,6 +164,15 @@ export function formatMessage(name, a) {
   if (a.average_watts) {
     lines.push(`🔋 Ø ${fmt0(a.average_watts)} W${a.device_watts ? '' : ' (geschätzt)'}`);
   }
+  // Fahrtdatum zeigen; liegt es vor dem Upload-Tag, deutlich als nachträglich markieren.
+  try {
+    const rideDate = String(a.start_date_local || '').slice(0, 10); // YYYY-MM-DD
+    if (/^\d{4}-\d{2}-\d{2}$/.test(rideDate)) {
+      const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+      const pretty = `${rideDate.slice(8)}.${rideDate.slice(5, 7)}.`;
+      lines.push(rideDate === today ? `📅 Fahrt von heute (${pretty})` : `⚠️ <b>Nachträglich hochgeladen:</b> Fahrt vom ${pretty}`);
+    }
+  } catch { /* Datum ist nur Zusatzinfo */ }
   return lines.join('\n');
 }
 
