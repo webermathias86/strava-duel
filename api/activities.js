@@ -62,6 +62,10 @@ export default async function handler(req, res) {
       loadSnapshots(redis, year),
     ]);
 
+    // Nach Jahresabschluss (Dezember eingefroren) gelten die festgehaltenen Jahres-km.
+    const frozenYear = snapshots[`${year}-12`]?.yearKm;
+    const frozenTotal = (id, live) => (frozenYear && frozenYear[String(id)] != null ? frozenYear[String(id)] : live);
+
     res.json({
       status: 'ready',
       year,
@@ -71,7 +75,7 @@ export default async function handler(req, res) {
           id: player1Id,
           name: p1Info.name,
           profile: p1Info.profile,
-          totalKm: parseFloat(p1Activities.reduce((s, a) => s + a.km, 0).toFixed(2)),
+          totalKm: frozenTotal(player1Id, parseFloat(p1Activities.reduce((s, a) => s + a.km, 0).toFixed(2))),
           cumulative: buildCumulativeData(p1Activities, year),
           monthly: buildMonthlyData(p1Activities),
           activities: p1Activities,
@@ -80,7 +84,7 @@ export default async function handler(req, res) {
           id: player2Id,
           name: p2Info.name,
           profile: p2Info.profile,
-          totalKm: parseFloat(p2Activities.reduce((s, a) => s + a.km, 0).toFixed(2)),
+          totalKm: frozenTotal(player2Id, parseFloat(p2Activities.reduce((s, a) => s + a.km, 0).toFixed(2))),
           cumulative: buildCumulativeData(p2Activities, year),
           monthly: buildMonthlyData(p2Activities),
           activities: p2Activities,

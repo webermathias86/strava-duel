@@ -46,12 +46,13 @@ async function notifyYear(redis, year, loaded) {
   const E = escapeHtml;
 
   const total = [0, 0], crowns = [0, 0], best = [null, null];
+  const yearKm = snaps[11]?.yearKm;
   const lines = [];
   let tight = null, big = null;
   snaps.forEach((x, i) => {
     if (!x) return;
     const km = ids.map((id) => x.km[id] ?? 0);
-    km.forEach((v, k) => { total[k] += v; if (!best[k] || v > best[k].km) best[k] = { km: v, m: KURZ[i] }; });
+    km.forEach((v, k) => { if (!yearKm) total[k] += v; if (!best[k] || v > best[k].km) best[k] = { km: v, m: KURZ[i] }; });
     const d = Math.abs(km[0] - km[1]);
     const w = km[0] > km[1] ? 0 : km[1] > km[0] ? 1 : -1;
     if (w >= 0) crowns[w]++;
@@ -60,6 +61,7 @@ async function notifyYear(redis, year, loaded) {
     lines.push(`${KURZ[i]}: ${w >= 0 ? `👑 ${E(names[w])} (+${fmt(d)})` : '🤝 Gleichstand'}`);
   });
 
+  if (yearKm) ids.forEach((id, k) => { total[k] = yearKm[id] ?? 0; });
   const kmWinner = total[0] > total[1] ? 0 : total[1] > total[0] ? 1 : -1;
   const crownWinner = crowns[0] > crowns[1] ? 0 : crowns[1] > crowns[0] ? 1 : -1;
   let t = `🏆 <b>Jahresabschluss ${year}</b>\n\n` +

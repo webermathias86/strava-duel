@@ -80,6 +80,14 @@ export async function captureSnapshots({ redis, loadYear, clock = () => new Date
       const monthEnd = berlinMonthStartUTC(nextMonth(ym));
       const lateMinutes = Math.max(0, Math.round((fetchedAt.getTime() - monthEnd.getTime()) / 60000));
       const snapshot = { month: ym, km, capturedAt: fetchedAt.toISOString(), lateMinutes };
+      // Dezember schließt Monat UND Jahr: Jahres-km werden hier endgültig festgehalten.
+      // (Nachträglich synchronisierte Fahrten früherer Monate zählen fürs Jahr, bis zu diesem Moment.)
+      if (ym.endsWith('-12')) {
+        snapshot.yearKm = {};
+        for (const id of data.ids) {
+          snapshot.yearKm[String(id)] = round2(Object.values(data.monthly[id] || {}).reduce((s, v) => s + v, 0));
+        }
+      }
 
       if (dry) {
         result.wouldWrite.push(snapshot);
