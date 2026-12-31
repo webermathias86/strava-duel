@@ -33,6 +33,54 @@ async function notifyMonth(redis, snap) {
   await sendTelegram(text);
 }
 
+const fmt = (n) => Number(n).toFixed(1).replace('.', ',');
+const KURZ = ['Jan','Feb','Mär','Apr','Mai','Jun','Jul','Aug','Sep','Okt','Nov','Dez'];
+
+// Jahresabschluss: wird genau einmal geschickt, wenn der Dezember eingefroren wird.
+// Jahressieger = mehr km (Summe der eingefrorenen Monate), Kronensieger = mehr Monatssiege.
+async function notifyYear(redis, year, loaded) {
+  const goal = 4000;
+  const snaps = (await redis.mget(...Array.from({ length: 12 }, (_, i) => `snapshot:${year}-${String(i + 1).padStart(2, '0')}`)));
+  const ids = Object.keys(snaps.find(Boolean).km);
+  const names = await Promise.all(ids.map(async (id) => ((await redis.hgetall(`athlete:${id}`))?.name || id).split(' ')[0]));
+  const E = escapeHtml;
+
+  const total = [0, 0], crowns = [0, 0], best = [null, null];
+  const lines = [];
+  let tight = null, big = null;
+  snaps.forEach((x, i) => {
+    if (!x) return;
+    const km = ids.map((id) => x.km[id] ?? 0);
+    km.forEach((v, k) => { total[k] += v; if (!best[k] || v > best[k].km) best[k] = { km: v, m: KURZ[i] }; });
+    const d = Math.abs(km[0] - km[1]);
+    const w = km[0] > km[1] ? 0 : km[1] > km[0] ? 1 : -1;
+    if (w >= 0) crowns[w]++;
+    if (!tight || d < tight.d) tight = { d, m: KURZ[i], w };
+    if (!big || d > big.d) big = { d, m: KURZ[i], w };
+    lines.push(`${KURZ[i]}: ${w >= 0 ? `👑 ${E(names[w])} (+${fmt(d)})` : '🤝 Gleichstand'}`);
+  });
+
+  const kmWinner = total[0] > total[1] ? 0 : total[1] > total[0] ? 1 : -1;
+  const crownWinner = crowns[0] > crowns[1] ? 0 : crowns[1] > crowns[0] ? 1 : -1;
+  let t = `🏆 <b>Jahresabschluss ${year}</b>\n\n` +
+    `<b>Kilometer</b>\n${E(names[0])}: ${fmt(total[0])} km ${total[0] >= goal ? '✅' : '❌'}\n${E(names[1])}: ${fmt(total[1])} km ${total[1] >= goal ? '✅' : '❌'}\n` +
+    `(Ziel ${goal} km)\n` +
+    (kmWinner >= 0 ? `🥇 Jahressieger: <b>${E(names[kmWinner])}</b> (+${fmt(Math.abs(total[0] - total[1]))} km)\n` : '🤝 Gleich viele Kilometer\n') +
+    `\n<b>Kronen</b>: ${E(names[0])} ${crowns[0]} : ${crowns[1]} ${E(names[1])}\n` +
+    (crownWinner >= 0 ? `👑 Kronensieger: <b>${E(names[crownWinner])}</b>\n` : '🤝 Kronen gleich\n') +
+    `\n<b>Monate</b>\n${lines.join('\n')}\n\n<b>Highlights</b>\n`;
+  if (tight) t += `🔥 Knappster Monat: ${tight.m} (${fmt(tight.d)} km${tight.w >= 0 ? `, ${E(names[tight.w])}` : ''})\n`;
+  if (big) t += `💥 Größter Vorsprung: ${big.m} (${fmt(big.d)} km, ${E(names[big.w])})\n`;
+  ids.forEach((id, k) => { if (best[k]) t += `📅 Bester Monat ${E(names[k])}: ${best[k].m} mit ${fmt(best[k].km)} km\n`; });
+  ids.forEach((id, k) => {
+    const l = loaded?.longest?.[id];
+    if (l) t += `🚴 Längste Fahrt ${E(names[k])}: ${fmt(l.km)} km (${E(l.name || '')}, ${l.date.slice(8)}.${l.date.slice(5, 7)}.)\n`;
+  });
+  if (kmWinner >= 0 && crownWinner >= 0 && kmWinner !== crownWinner) t += `\n⚔️ Geteilter Sieg: ${E(names[kmWinner])} gewinnt die Kilometer, ${E(names[crownWinner])} die Kronen.`;
+  else if (kmWinner >= 0) t += `\n🎉 Glückwunsch, ${E(names[kmWinner])}!`;
+  await sendTelegram(t.trim());
+}
+
 async function loadYear(redis, year) {
   const p1 = await redis.get('player1_id');
   const p2 = await redis.get('player2_id');
@@ -48,16 +96,21 @@ async function loadYear(redis, year) {
   ids.forEach((id, i) => {
     monthly[id] = Object.fromEntries(buildMonthlyData(activities[i]).map((m) => [m.month, m.km]));
   });
-  return { ids, monthly };
+  const longest = {};
+  ids.forEach((id, i) => {
+    longest[id] = activities[i].reduce((m, a) => (!m || a.km > m.km ? a : m), null);
+  });
+  return { ids, monthly, longest };
 }
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   try {
     const redis = getRedis();
+    let lastLoad = null;
     const result = await captureSnapshots({
       redis,
-      loadYear: (year) => loadYear(redis, year),
+      loadYear: async (year) => (lastLoad = await loadYear(redis, year)),
       backfill: req.query.backfill === '1',
       dry: req.query.dry === '1',
     });
@@ -66,6 +119,10 @@ export default async function handler(req, res) {
       for (const snap of result.written) {
         try { await notifyMonth(redis, snap); result.telegram.push({ month: snap.month, sent: true }); }
         catch (e) { result.telegram.push({ month: snap.month, sent: false, error: e.message }); }
+        if (snap.month.endsWith('-12')) {
+          try { await notifyYear(redis, snap.month.slice(0, 4), lastLoad); result.telegram.push({ year: snap.month.slice(0, 4), sent: true }); }
+          catch (e) { result.telegram.push({ year: snap.month.slice(0, 4), sent: false, error: e.message }); }
+        }
       }
     }
     res.json(result);
