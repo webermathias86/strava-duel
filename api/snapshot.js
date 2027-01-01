@@ -39,7 +39,7 @@ const KURZ = ['Jan','Feb','Mär','Apr','Mai','Jun','Jul','Aug','Sep','Okt','Nov'
 // Jahresabschluss: wird genau einmal geschickt, wenn der Dezember eingefroren wird.
 // Jahressieger = mehr km (Summe der eingefrorenen Monate), Kronensieger = mehr Monatssiege.
 async function notifyYear(redis, year, loaded) {
-  const goal = 4000;
+  const goal = Number(year) >= 2027 ? 4500 : 4000;
   const snaps = (await redis.mget(...Array.from({ length: 12 }, (_, i) => `snapshot:${year}-${String(i + 1).padStart(2, '0')}`)));
   const ids = Object.keys(snaps.find(Boolean).km);
   const names = await Promise.all(ids.map(async (id) => ((await redis.hgetall(`athlete:${id}`))?.name || id).split(' ')[0]));

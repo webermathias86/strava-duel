@@ -6,7 +6,10 @@ import {
 
 const P1_COLOR = "#FF6B35";
 const P2_COLOR = "#4ECDC4";
-const GOAL_KM = 4000;
+// Jahresziel pro Jahr: frühere Jahre behalten ihr damaliges Ziel.
+function goalForYear(year) {
+  return year >= 2027 ? 4500 : 4000;
+}
 const CURRENT_YEAR = new Date().getFullYear();
 
 function formatKm(km) {
@@ -23,7 +26,7 @@ function getPaceKmForDate(dateStr, year) {
   const start = new Date(`${year}-01-01`);
   const end = new Date(`${year}-12-31`);
   const elapsed = (date - start) / (end - start);
-  return parseFloat((Math.max(0, Math.min(1, elapsed)) * GOAL_KM).toFixed(2));
+  return parseFloat((Math.max(0, Math.min(1, elapsed)) * goalForYear(year)).toFixed(2));
 }
 
 function CustomTooltip({ active, payload, label }) {
@@ -148,6 +151,7 @@ function LeaderboardCard({ players, prevPlayers, snapshots }) {
 }
 
 function GoalCard({ players, year }) {
+  const GOAL_KM = goalForYear(year);
   const isCurrentYear = year === CURRENT_YEAR;
   const today = new Date().toISOString().split("T")[0];
   const refDate = isCurrentYear ? today : `${year}-12-31`;
@@ -496,7 +500,7 @@ export default function App() {
             {tab === "cumulative" && (
               <div style={s.card}>
                 <p style={s.cardTitle}>Kumulative km – {year}</p>
-                <p style={{ color: "#666", fontSize: 12, marginBottom: 16, marginTop: -8 }}>Gestrichelt = Pace für {GOAL_KM.toLocaleString()} km</p>
+                <p style={{ color: "#666", fontSize: 12, marginBottom: 16, marginTop: -8 }}>Gestrichelt = Pace für {goalForYear(year).toLocaleString()} km</p>
                 <ResponsiveContainer width="100%" height={240}>
                   <LineChart data={getMergedCumulative()}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#1e2235" />
